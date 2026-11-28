@@ -1,4 +1,3 @@
 chmod -R 777 raylibgame
-cd raylibgame
-cd build
+cd raylibgame/build
 ./geeked-criminals
