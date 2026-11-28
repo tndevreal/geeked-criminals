@@ -1,0 +1,2 @@
+cd raylibgame
+make run
