@@ -1,2 +1,3 @@
 cd raylibgame
-make run
+cd build
+./geeked-criminals
