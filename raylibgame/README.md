@@ -9,21 +9,35 @@ single-story storefronts; older saves keep their original layout.
 
 ## Build and run on Linux Mint
 
-The Raylib 6.2 SDK is bundled in `include/` and `lib/`; it does not need to be
-installed system-wide. From this folder:
+The prebuilt game and its Raylib shared library are both in `build/`. Keep the
+whole `raylibgame` folder together when sharing it; no build step is needed to
+run the prebuilt game:
 
 ```sh
-make
-make run
+cd build
+./geeked-criminals
 ```
 
-GCC or another C compiler, `make`, and the X11/OpenGL (Mesa) runtime libraries
-are required. If the compiler is missing:
+To build from source instead, run `make` from the project folder. On Linux
+Mint, the computer needs the X11/OpenGL and audio runtime libraries. If startup
+reports missing system libraries, install them with:
 
 ```sh
 sudo apt update
+sudo apt install libx11-6 libxrandr2 libxinerama1 libxcursor1 libxi6 \
+  libxext6 libxrender1 libxfixes3 libx11-xcb1 libxcb1 libgl1 libasound2
+```
+
+Building from source also requires GCC or another C compiler and `make`. If
+these are missing:
+
+```sh
 sudo apt install build-essential
 ```
+
+If startup still reports a missing library, run
+`ldd build/geeked-criminals | grep "not found"` from the project folder; each
+reported system library needs its matching Linux Mint runtime package.
 
 ## Controls and city systems
 
