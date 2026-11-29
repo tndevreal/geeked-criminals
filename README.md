@@ -1,6 +1,6 @@
 # geeked-criminals 
 
-its a game 
+its a game made with raylib
 
 # INSTALLATATION
 
