@@ -226,7 +226,8 @@ static bool BuildBlockFaces(FaceBuilder (*builders)[BLOCK_TYPE_COUNT],
             for (int y = 0; y <= columnHeight; y++) {
                 const BlockType type = WorldGetBlock(world, x, y, z);
                 if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT) continue;
-                if (type == BLOCK_STAIRS || IsRenderProp(type)) continue;
+                if (type == BLOCK_STAIRS || type == BLOCK_DOOR ||
+                    IsRenderProp(type)) continue;
                 const int buildingIndex =
                     FindInteriorBuilding(world, buildingMap, x, y, z);
                 const int region = (z / RENDER_REGION_SIZE) *
@@ -235,10 +236,12 @@ static bool BuildBlockFaces(FaceBuilder (*builders)[BLOCK_TYPE_COUNT],
 
                 for (int face = 0; face < 6; face++) {
                     if (face == 1 && y == 0) continue;
-                    if (WorldGetBlock(world,
-                                      x + neighborOffsets[face][0],
-                                      y + neighborOffsets[face][1],
-                                      z + neighborOffsets[face][2]) != BLOCK_AIR) {
+                    const BlockType neighbor = WorldGetBlock(world,
+                        x + neighborOffsets[face][0],
+                        y + neighborOffsets[face][1],
+                        z + neighborOffsets[face][2]);
+                    if (neighbor != BLOCK_AIR &&
+                        !(neighbor == BLOCK_WATER && type != BLOCK_WATER)) {
                         continue;
                     }
 
@@ -349,6 +352,7 @@ static Color TextureBaseColor(BlockType type)
         case BLOCK_REGISTER: return (Color){ 55, 59, 62, 255 };
         case BLOCK_BED: return (Color){ 104, 139, 173, 255 };
         case BLOCK_BARRIER: return (Color){ 115, 124, 132, 255 };
+        case BLOCK_WATER: return (Color){ 58, 135, 174, 205 };
         default: return GRAY;
     }
 }
@@ -358,13 +362,19 @@ static Color MakeTexturePixel(BlockType type, int x, int y, int size)
     const unsigned int hash = TextureHash((unsigned int)(x * 3418731287u) ^
                                           (unsigned int)(y * 1328979875u) ^
                                           (unsigned int)type * 0x9e3779b9u);
-    const int noise = (int)(hash % 23u) - 11;
+    const int noise = (int)(hash % 11u) - 5;
     Color color = TextureBaseColor(type);
     color.r = (unsigned char)((int)color.r + noise);
     color.g = (unsigned char)((int)color.g + noise);
     color.b = (unsigned char)((int)color.b + noise);
 
-    if (type == BLOCK_BRICK &&
+    if (type == BLOCK_WATER) {
+        const float ripple = 14.0f *
+            sinf((float)x * 0.62f + sinf((float)y * 0.31f) * 2.0f);
+        color = (Color){ (unsigned char)(52.0f + ripple * 0.35f),
+                         (unsigned char)(135.0f + ripple),
+                         (unsigned char)(184.0f + ripple * 0.7f), 205 };
+    } else if (type == BLOCK_BRICK &&
         (y % (size / 4) == 0 || (y % (size / 4) == size / 8 &&
                                   x % (size / 2) == 0))) {
         color = (Color){ 188, 177, 164, 255 };
@@ -396,7 +406,7 @@ static Texture2D LoadBlockTexture(BlockType type, int quality)
         "assets/metal.png", "assets/tree.png", "assets/leaves.png",
         "assets/bench.png", "assets/stairs.png", "assets/elevator.png",
         "assets/door.png", "assets/register.png", "assets/bed.png",
-        "assets/barrier.png"
+        "assets/barrier.png", "assets/water.png"
     };
 
     Texture2D texture = { 0 };
@@ -437,7 +447,7 @@ static const char *GetStoreSign(WorldBuildingKind kind)
         case BUILDING_VEHICLE_DEALERSHIP: return "METRO MOTORS";
         case BUILDING_WEAPON_SHOP: return "OUTDOOR SUPPLY";
         case BUILDING_GENERAL_STORE: return "CORNER GOODS";
-        case BUILDING_SKETCHY_DEALER: return "ROOF KEY DEALER";
+        case BUILDING_SKETCHY_DEALER: return "THE PLUG";
         case BUILDING_SCHOOL: return "CITY PUBLIC SCHOOL";
         default: return NULL;
     }
@@ -719,7 +729,7 @@ static void DrawInteriorStairs(const World *world,
     const Color tread = quality == 0 ? (Color){ 133, 136, 139, 255 } :
                                        (Color){ 126, 118, 103, 255 };
     const Color rail = (Color){ 95, 106, 115, 255 };
-    for (int y = building->baseHeight + 1; y < roofY; y++) {
+    for (int y = building->baseHeight + 1; y <= roofY; y++) {
         for (int z = building->originZ + 1;
              z < building->originZ + building->size - 1; z++) {
             for (int x = building->originX + 1;
@@ -777,11 +787,12 @@ static void DrawRenderProp(const RenderProp *prop)
                      1.0f, 0.85f, 0.12f, (Color){ 106, 73, 49, 255 });
             break;
         case BLOCK_TREE:
-            DrawCylinder((Vector3){ center.x, (float)prop->y + 0.5f, center.z },
-                         0.19f, 0.15f, 1.0f, 7, (Color){ 112, 75, 45, 255 });
+            DrawCube((Vector3){ center.x, (float)prop->y + 0.5f, center.z },
+                     0.28f, 1.0f, 0.28f, (Color){ 112, 81, 57, 255 });
             break;
         case BLOCK_LEAF:
-            DrawSphere(center, 0.67f, (Color){ 58, 126, 62, 255 });
+            DrawCube(center, 1.08f, 1.08f, 1.08f,
+                     (Color){ 76, 131, 76, 255 });
             break;
         case BLOCK_BENCH:
             DrawCube((Vector3){ center.x, (float)prop->y + 0.72f, center.z },
@@ -796,24 +807,24 @@ static void DrawRenderProp(const RenderProp *prop)
             }
             break;
         case BLOCK_REGISTER:
-            DrawCube((Vector3){ center.x, (float)prop->y + 0.42f, center.z },
-                     0.9f, 0.72f, 0.82f, (Color){ 61, 65, 68, 255 });
+            DrawCube((Vector3){ center.x, (float)prop->y + 0.48f, center.z },
+                     0.9f, 0.96f, 0.82f, (Color){ 61, 65, 68, 255 });
             DrawCube((Vector3){ center.x, (float)prop->y + 0.9f,
                                 (float)prop->z + 0.12f },
-                     0.34f, 0.28f, 0.25f, (Color){ 35, 40, 45, 255 });
-            DrawCube((Vector3){ center.x, (float)prop->y + 0.92f,
+                     0.34f, 0.16f, 0.25f, (Color){ 35, 40, 45, 255 });
+            DrawCube((Vector3){ center.x, (float)prop->y + 0.91f,
                                 (float)prop->z + 0.105f },
-                     0.25f, 0.18f, 0.03f, (Color){ 82, 187, 157, 255 });
+                     0.25f, 0.1f, 0.03f, (Color){ 82, 187, 157, 255 });
             break;
         case BLOCK_FURNITURE:
-            DrawCube((Vector3){ center.x, (float)prop->y + 0.68f, center.z },
+            DrawCube((Vector3){ center.x, (float)prop->y + 0.92f, center.z },
                      0.92f, 0.16f, 0.82f, (Color){ 123, 80, 52, 255 });
             for (int side = -1; side <= 1; side += 2) {
                 for (int end = -1; end <= 1; end += 2) {
                     DrawCube((Vector3){ center.x + (float)side * 0.34f,
-                                        (float)prop->y + 0.32f,
+                                        (float)prop->y + 0.42f,
                                         center.z + (float)end * 0.3f },
-                             0.09f, 0.64f, 0.09f, (Color){ 95, 62, 41, 255 });
+                             0.09f, 0.84f, 0.09f, (Color){ 95, 62, 41, 255 });
                 }
             }
             break;
@@ -878,7 +889,102 @@ static void DrawShopDetails(const World *world)
     }
 }
 
-void WorldRendererDraw(const WorldRenderer *renderer, const World *world,
+static int DoorPanelHeight(const World *world, int x, int y, int z,
+                           int maxHeight)
+{
+    int height = 0;
+    while (height < maxHeight && y + height < WORLD_HEIGHT &&
+           WorldGetBlock(world, x, y + height, z) == BLOCK_DOOR) {
+        height++;
+    }
+    return height;
+}
+
+static void DrawSlidingDoor(WorldRenderer *renderer, const World *world,
+                            int buildingIndex, int doorSlot, int x, int z,
+                            int baseY, int panelHeight, bool horizontal,
+                            bool roofDoor)
+{
+    if (panelHeight <= 0) return;
+    const float target = WorldIsDoorClosed(world, x, z) ? 0.0f : 1.0f;
+    float *amount = &renderer->doorOpenAmount[buildingIndex][doorSlot];
+    const float step = fminf(1.0f, GetFrameTime() * 4.5f);
+    *amount += (target - *amount) * step;
+    if (fabsf(target - *amount) < 0.005f) *amount = target;
+
+    const float slide = *amount * 0.88f;
+    Vector3 center = { (float)x + 0.5f, (float)baseY +
+                       (float)panelHeight * 0.5f, (float)z + 0.5f };
+    if (horizontal) center.x += slide;
+    else center.z += slide;
+    const Color material = roofDoor ? (Color){ 92, 113, 127, 255 } :
+                                       (Color){ 112, 76, 47, 255 };
+    const Vector3 dimensions = horizontal ?
+        (Vector3){ 0.92f, (float)panelHeight, 0.12f } :
+        (Vector3){ 0.12f, (float)panelHeight, 0.92f };
+    DrawCubeV(center, dimensions, material);
+
+    const float handleOffset = 0.31f;
+    Vector3 handle = center;
+    if (horizontal) {
+        handle.x += handleOffset;
+        handle.z += 0.08f;
+        DrawCube(handle, 0.07f, 0.18f, 0.05f,
+                 (Color){ 218, 187, 111, 255 });
+    } else {
+        handle.z += handleOffset;
+        handle.x += 0.08f;
+        DrawCube(handle, 0.05f, 0.18f, 0.07f,
+                 (Color){ 218, 187, 111, 255 });
+    }
+}
+
+static void DrawAnimatedDoors(WorldRenderer *renderer, const World *world,
+                              const Camera3D *camera)
+{
+    for (int index = 0; index < world->buildingCount; index++) {
+        const WorldBuilding *building = &world->buildings[index];
+        const float dx = camera->position.x -
+                         ((float)building->originX + building->size * 0.5f);
+        const float dz = camera->position.z -
+                         ((float)building->originZ + building->size * 0.5f);
+        if (dx * dx + dz * dz > 190.0f * 190.0f) continue;
+
+        const int center = building->size / 2;
+        int doorX = building->originX + center;
+        int doorZ = building->originZ + center;
+        if (building->doorSide == 0) doorZ = building->originZ;
+        else if (building->doorSide == 1) {
+            doorZ = building->originZ + building->size - 1;
+        } else if (building->doorSide == 2) {
+            doorX = building->originX;
+        } else {
+            doorX = building->originX + building->size - 1;
+        }
+        const int mainBaseY = building->baseHeight + 1;
+        const int mainHeight = DoorPanelHeight(world, doorX, mainBaseY,
+                                               doorZ, 3);
+        DrawSlidingDoor(renderer, world, index, 0, doorX, doorZ,
+                        mainBaseY, mainHeight,
+                        building->doorSide <= 1, false);
+
+        if (building->kind != BUILDING_SKYSCRAPER) continue;
+        const int roofY = building->baseHeight + building->stories * 4;
+        const int roofDoorX = world->generatorVersion >= 8 ?
+                              building->originX + 5 :
+                              building->originX + center;
+        const int roofDoorZ = world->generatorVersion >= 8 ?
+                              building->originZ + 2 :
+                              building->originZ + center;
+        const int roofBaseY = roofY + 1;
+        const int roofHeight = DoorPanelHeight(world, roofDoorX, roofBaseY,
+                                               roofDoorZ, 2);
+        DrawSlidingDoor(renderer, world, index, 1, roofDoorX, roofDoorZ,
+                        roofBaseY, roofHeight, true, true);
+    }
+}
+
+void WorldRendererDraw(WorldRenderer *renderer, const World *world,
                        const Camera3D *camera, const Vector3 *playerPosition,
                        float lightLevel)
 {
@@ -893,7 +999,8 @@ void WorldRendererDraw(const WorldRenderer *renderer, const World *world,
         { 73, 139, 68, 255 }, { 123, 80, 46, 255 },
         { 128, 132, 135, 255 }, { 92, 113, 127, 255 },
         { 120, 84, 61, 255 }, { 55, 59, 62, 255 },
-        { 104, 139, 173, 255 }, { 115, 124, 132, 255 }
+        { 104, 139, 173, 255 }, { 115, 124, 132, 255 },
+        { 72, 143, 184, 255 }
     };
 
     if (renderer == NULL || world == NULL || camera == NULL ||
@@ -920,9 +1027,11 @@ void WorldRendererDraw(const WorldRenderer *renderer, const World *world,
                 } : (Color){ (unsigned char)(255.0f * lightLevel),
                              (unsigned char)(255.0f * lightLevel),
                              (unsigned char)(255.0f * lightLevel), 255 };
+                const Color finalTint = type == BLOCK_WATER ?
+                    (Color){ tint.r, tint.g, tint.b, 205 } : tint;
                 for (int mesh = 0; mesh < renderer->modelCounts[region][type]; mesh++) {
                     DrawModel(renderer->models[region][type][mesh],
-                              (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, tint);
+                              (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, finalTint);
                 }
             }
         }
@@ -955,6 +1064,8 @@ void WorldRendererDraw(const WorldRenderer *renderer, const World *world,
             DrawInteriorStairs(world, &world->buildings[index], renderer->quality);
         }
     }
+
+    DrawAnimatedDoors(renderer, world, camera);
 
     for (size_t propIndex = 0; propIndex < renderer->propCount; propIndex++) {
         const RenderProp *prop = &renderer->props[propIndex];
@@ -999,7 +1110,8 @@ void WorldRendererDraw(const WorldRenderer *renderer, const World *world,
                                     y + 0.4f + stride, pedestrian->z },
                          0.15f, 0.55f, 0.17f, (Color){ 42, 48, 58, 255 });
                 DrawCube((Vector3){ pedestrian->x + (float)side * 0.3f,
-                                    y + 1.0f, pedestrian->z },
+                                    y + 1.0f + stride * (float)side,
+                                    pedestrian->z },
                          0.14f, 0.58f, 0.16f, shirt);
             }
         }
@@ -1176,5 +1288,6 @@ void WorldRendererUnload(WorldRenderer *renderer)
     renderer->interiorModelCounts = NULL;
     renderer->props = NULL;
     renderer->propCount = 0;
+    memset(renderer->doorOpenAmount, 0, sizeof(renderer->doorOpenAmount));
     renderer->quality = 0;
 }

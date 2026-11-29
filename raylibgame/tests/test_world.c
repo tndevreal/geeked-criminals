@@ -1,7 +1,9 @@
 #include "world.h"
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -21,13 +23,13 @@ int main(void)
 
     assert(first.seed == seed);
     assert(WORLD_CHUNK_COUNT == WORLD_CHUNKS_X * WORLD_CHUNKS_Z);
-    assert(WorldGetWidth(&first) == 288);
-    assert(WorldGetDepth(&first) == 288);
-    assert(first.generatorVersion == 7);
+    assert(WorldGetWidth(&first) == 768);
+    assert(WorldGetDepth(&first) == 768);
+    assert(first.generatorVersion == 11);
     assert(first.money == 100);
     assert(first.schoolArrivalDay == -1);
     assert(first.health == 100);
-    assert(first.buildingCount == 32);
+    assert(first.buildingCount == 41);
     assert(first.parkCount == 4);
     assert(WorldGetPedestrianCount(&first) == 48);
     assert(WorldGetTrafficCount(&first) == 32);
@@ -61,12 +63,90 @@ int main(void)
             assert(WorldGetBlock(&first, candidate->originX + candidate->size / 2,
                 candidate->baseHeight + 4, candidate->originZ) != BLOCK_AIR);
         }
+        if (candidate->kind == BUILDING_SKYSCRAPER) {
+            const int roofY = candidate->baseHeight + candidate->stories * 4;
+            assert(candidate->roofAccessible);
+            assert(WorldGetBlock(&first, candidate->originX + 2, roofY,
+                                 candidate->originZ + 2) == BLOCK_AIR);
+            assert(WorldGetBlock(&first, candidate->originX + 5, roofY,
+                                 candidate->originZ + 2) == BLOCK_STAIRS);
+            assert(WorldGetBlock(&first, candidate->originX + 5, roofY + 1,
+                                 candidate->originZ + 2) == BLOCK_DOOR);
+            first.hasRoofKey = false;
+            first.hasMasterKey = false;
+            assert(WorldIsDoorClosed(&first, candidate->originX + 5,
+                                     candidate->originZ + 2));
+            first.hasRoofKey = true;
+            first.hasMasterKey = true;
+            assert(!WorldIsDoorClosed(&first, candidate->originX + 5,
+                                      candidate->originZ + 2));
+            assert(!WorldIsPlayerOnAccessibleRoof(&first, index,
+                (float)candidate->originX + 6.5f, (float)roofY - 3.0f,
+                (float)candidate->originZ + 6.5f));
+            assert(WorldIsPlayerOnAccessibleRoof(&first, index,
+                (float)candidate->originX + 6.5f, (float)roofY + 1.0f,
+                (float)candidate->originZ + 6.5f));
+            assert(!WorldIsPlayerOnAccessibleRoof(&first, index,
+                (float)candidate->originX + 5.5f, (float)roofY + 1.0f,
+                (float)candidate->originZ + 2.5f));
+            first.hasRoofKey = false;
+            first.hasMasterKey = false;
+        }
     }
     assert(schoolFound == 1);
     assert(homeFound == 1);
     assert(dealerFound == 1);
     assert(first.traffic[0].x >= CITY_START &&
            first.traffic[0].x < WORLD_V7_CITY_END);
+    int riverTiles = 0;
+    int highwayTiles = 0;
+    for (int z = 0; z < WorldGetDepth(&first); z++) {
+        for (int x = 0; x < WorldGetWidth(&first); x++) {
+            const BlockType surface = WorldGetBlock(&first,
+                x, WorldGetSurfaceHeight(&first, x, z), z);
+            if (WorldGetBlock(&first, x, 5, z) == BLOCK_WATER) riverTiles++;
+            if ((surface == BLOCK_ASPHALT || surface == BLOCK_CROSSWALK ||
+                 surface == BLOCK_SIDEWALK) &&
+                ((x >= 271 && x <= 281) || (z >= 287 && z <= 297))) {
+                highwayTiles++;
+            }
+        }
+    }
+    assert(riverTiles > 18000);
+    assert(highwayTiles > 8000);
+    const int riverX = 400;
+    const int riverCenterZ = (int)lroundf(70.0f + (float)(riverX - 256) +
+        sinf((float)riverX * 0.02f) * 9.0f);
+    const int riverSurface = WorldGetSurfaceHeight(&first, riverX,
+                                                   riverCenterZ);
+    assert(riverSurface == 1);
+    assert(WorldGetBlock(&first, riverX, 5, riverCenterZ) == BLOCK_WATER);
+    assert(WorldGetBlock(&first, riverX, 2, riverCenterZ) == BLOCK_WATER);
+    assert(WorldGetBlock(&first, riverX, 1, riverCenterZ) == BLOCK_STONE);
+    for (int offset = -20; offset <= 20; offset++) {
+        assert(WorldGetBlock(&first, riverX, 5,
+                             riverCenterZ + offset) == BLOCK_WATER);
+    }
+    int regionalStores = 0;
+    for (int index = 32; index < first.buildingCount; index++) {
+        const WorldBuildingKind kind = first.buildings[index].kind;
+        if (kind == BUILDING_FOOD_SHOP || kind == BUILDING_GENERAL_STORE) {
+            regionalStores++;
+        }
+    }
+    assert(regionalStores == WORLD_REGIONAL_TOWN_COUNT);
+    assert(WorldGetRegionalTownCount(&first) == WORLD_REGIONAL_TOWN_COUNT);
+    assert(WorldIsOnRiverBridge(&first, 384.0f, (float)riverCenterZ));
+    assert(WorldGetBlock(&first, 384, 6, riverCenterZ) == BLOCK_ASPHALT);
+    const int tunnelFloor = WorldGetSurfaceHeight(&first, 315, 292);
+    assert(WorldGetBlock(&first, 315, tunnelFloor, 292) == BLOCK_ASPHALT);
+    assert(WorldGetBlock(&first, 315, tunnelFloor + 3, 292) == BLOCK_AIR);
+    assert(WorldGetBlock(&first, 315, tunnelFloor + 5, 292) == BLOCK_STONE);
+    const int farTunnelFloor = WorldGetSurfaceHeight(&first, 560, 520);
+    assert(WorldGetBlock(&first, 560, farTunnelFloor + 3, 520) == BLOCK_AIR);
+    assert(WorldGetBlock(&first, 560, farTunnelFloor + 5, 520) == BLOCK_STONE);
+    const int townFloor = WorldGetSurfaceHeight(&first, 310, 310);
+    assert(WorldGetBlock(&first, 310, townFloor + 4, 310) == BLOCK_PLANK);
     for (int chunkZ = 0; chunkZ < WORLD_CHUNKS_Z; chunkZ++) {
         for (int chunkX = 0; chunkX < WORLD_CHUNKS_X; chunkX++) {
             const Chunk *chunk = &first.chunks[chunkZ * WORLD_CHUNKS_X + chunkX];
@@ -79,7 +159,13 @@ int main(void)
     for (int z = 0; z < WORLD_DEPTH; z++) {
         for (int x = 0; x < WORLD_WIDTH; x++) {
             const int height = WorldGetSurfaceHeight(&first, x, z);
-            assert(height >= 3 && height < WORLD_HEIGHT);
+            const int riverCenter = (int)lroundf(70.0f +
+                (float)(x - 256) * (x >= 256) +
+                sinf((float)x * 0.02f) * 9.0f);
+            const bool inRegionalRiver = x >= 256 &&
+                                         abs(z - riverCenter) <= 20;
+            assert(height >= (inRegionalRiver ? 1 : 3) &&
+                   height < WORLD_HEIGHT);
             assert(WorldGetSurfaceHeight(&repeated, x, z) == height);
             if (WorldGetSurfaceHeight(&different, x, z) != height) {
                 differentSeedColumns++;
@@ -98,6 +184,8 @@ int main(void)
     assert(WorldGetSurfaceHeight(&first, -1, 0) == -1);
     assert(WorldGetSurfaceHeight(&first, WORLD_WIDTH, 0) == -1);
     assert(WorldGetBlock(&first, 0, -1, 0) == BLOCK_AIR);
+    assert(!WorldIsPlayerOnAccessibleRoof(&first, first.buildingCount,
+                                            0.0f, 0.0f, 0.0f));
     assert(WorldGetBlock(&first, 0, WORLD_HEIGHT, 0) == BLOCK_AIR);
     assert(WorldGetSurfaceHeight(&first, CITY_START + 4, CITY_START + 4) == 5);
     assert(WorldGetSurfaceHeight(&first, CITY_START + 2, CITY_START + 2) == 5);
@@ -198,6 +286,9 @@ int main(void)
     const WorldWeather startingWeather = WorldGetWeather(&first);
     WorldAdvanceTime(&first, 1.0f);
     assert(first.timeOfDayMinutes == startingTime + 1.0);
+    first.questCooldownRemaining = 2.0f;
+    WorldAdvanceTime(&first, 1.0f);
+    assert(first.questCooldownRemaining == 1.0f);
     WorldAdvanceTime(&first, 179.0f);
     assert(WorldGetWeather(&first) != startingWeather);
 
@@ -212,7 +303,12 @@ int main(void)
     assert(WorldInventoryAdd(&first, ITEM_BAT, 3));
     assert(WorldInventoryAdd(&first, ITEM_VAPE_STRONG, 1));
     assert(WorldInventoryAdd(&first, ITEM_MEDKIT, 2));
+    assert(WorldInventoryAdd(&first, ITEM_KNUCKLEBUSTERS, 1));
+    assert(WorldInventoryAdd(&first, ITEM_WHITE_POWDER, 1));
+    assert(WorldInventoryAdd(&first, ITEM_PIPE_WRENCH, 1));
+    assert(WorldInventoryAdd(&first, ITEM_POCKET_KNIFE, 1));
     assert(WorldInventoryAdd(&first, ITEM_ROOF_KEY, 1));
+    assert(WorldWeaponCount(&first) == 6);
     first.health = 60;
     first.distanceTravelled = 123.5;
     first.vehicleOwned = true;
@@ -225,6 +321,7 @@ int main(void)
     first.robbedStoreMask = 7u;
     first.crimeWarningTimer = 2.25f;
     first.policeResponseTimer = 6.5f;
+    first.policeChaseTimer = 17.25f;
     first.policeActive = true;
     first.policeX = 44.5f;
     first.policeZ = 91.25f;
@@ -244,16 +341,35 @@ int main(void)
     first.dealerArrivalMinutes = first.elapsedGameMinutes + 60.0;
     first.dealerTextCount = 4;
     first.weatherOverride = WEATHER_RAIN;
+    first.playerPositionValid = true;
+    first.playerX = 44.25f;
+    first.playerY = 3.0f;
+    first.playerZ = 91.75f;
+    first.playerYaw = 1.25f;
+    first.hallucinationUntilMinutes = 6789.5;
+    first.hallucinationTier = 2;
+    first.questCooldownRemaining = 23.5f;
+    first.regionalRobbedMask = 0x15u;
+    first.visitedTownMask = 0x12u;
     assert(WorldSave(&first, savePath));
     assert(WorldLoad(&loaded, savePath));
     assert(loaded.seed == first.seed);
-    assert(loaded.generatorVersion == 7);
+    assert(loaded.generatorVersion == 11);
+    assert(loaded.playerPositionValid);
+    assert(loaded.playerX == first.playerX && loaded.playerY == first.playerY);
+    assert(loaded.playerZ == first.playerZ && loaded.playerYaw == first.playerYaw);
+    assert(loaded.hallucinationUntilMinutes == first.hallucinationUntilMinutes);
+    assert(loaded.hallucinationTier == first.hallucinationTier);
+    assert(loaded.questCooldownRemaining == first.questCooldownRemaining);
+    assert(loaded.regionalRobbedMask == first.regionalRobbedMask);
+    assert(loaded.visitedTownMask == first.visitedTownMask);
     assert(loaded.visitedBuildingMask == first.visitedBuildingMask);
     assert(loaded.completedQuestMask == first.completedQuestMask);
     assert(loaded.visitedParkMask == first.visitedParkMask);
     assert(loaded.money == first.money);
     assert(loaded.foodCount == first.foodCount);
     assert(loaded.weaponCount == first.weaponCount);
+    assert(loaded.weaponCount == WorldWeaponCount(&loaded));
     assert(loaded.health == first.health);
     assert(loaded.distanceTravelled == first.distanceTravelled);
     assert(loaded.vehicleOwned == first.vehicleOwned);
@@ -264,6 +380,7 @@ int main(void)
     assert(loaded.robbedStoreMask == first.robbedStoreMask);
     assert(loaded.crimeWarningTimer == first.crimeWarningTimer);
     assert(loaded.policeResponseTimer == first.policeResponseTimer);
+    assert(loaded.policeChaseTimer == first.policeChaseTimer);
     assert(loaded.policeActive == first.policeActive);
     assert(loaded.policeX == first.policeX && loaded.policeZ == first.policeZ);
     assert(loaded.crimeWitnessX == first.crimeWitnessX &&
@@ -285,6 +402,10 @@ int main(void)
     assert(WorldInventoryCount(&loaded, ITEM_BAT) == 3);
     assert(WorldInventoryCount(&loaded, ITEM_VAPE_STRONG) == 1);
     assert(WorldInventoryCount(&loaded, ITEM_MEDKIT) == 2);
+    assert(WorldInventoryCount(&loaded, ITEM_KNUCKLEBUSTERS) == 1);
+    assert(WorldInventoryCount(&loaded, ITEM_WHITE_POWDER) == 1);
+    assert(WorldInventoryCount(&loaded, ITEM_PIPE_WRENCH) == 1);
+    assert(WorldInventoryCount(&loaded, ITEM_POCKET_KNIFE) == 1);
     assert(WorldInventoryCount(&loaded, ITEM_ROOF_KEY) == 1);
     assert(loaded.homeX == first.homeX && loaded.homeY == first.homeY &&
            loaded.homeZ == first.homeZ);
@@ -295,6 +416,13 @@ int main(void)
                    WorldGetSurfaceHeight(&first, x, z));
         }
     }
+    first.generatorVersion = 9;
+    assert(WorldSave(&first, savePath));
+    assert(WorldLoad(&loaded, savePath));
+    assert(loaded.generatorVersion == 9);
+    assert(WorldGetWidth(&loaded) == 384);
+    assert(WorldGetDepth(&loaded) == 384);
+    first.generatorVersion = 11;
     assert(remove(savePath) == 0);
 
     const char *legacyPath = "build/test-legacy-world.vxl";

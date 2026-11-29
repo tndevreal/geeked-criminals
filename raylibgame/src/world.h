@@ -6,8 +6,8 @@
 #include <stdbool.h>
 
 #define CHUNK_SIZE 16
-#define WORLD_CHUNKS_X 18
-#define WORLD_CHUNKS_Z 18
+#define WORLD_CHUNKS_X 48
+#define WORLD_CHUNKS_Z 48
 #define WORLD_WIDTH (CHUNK_SIZE * WORLD_CHUNKS_X)
 #define WORLD_DEPTH (CHUNK_SIZE * WORLD_CHUNKS_Z)
 #define WORLD_HEIGHT 96
@@ -20,7 +20,12 @@
 #define WORLD_PREVIOUS_CITY_CHUNKS_Z 12
 #define WORLD_V6_CHUNKS_X 16
 #define WORLD_V6_CHUNKS_Z 16
-#define WORLD_MAX_BUILDINGS 32
+#define WORLD_V7_CHUNKS_X 18
+#define WORLD_V7_CHUNKS_Z 18
+#define WORLD_V9_CHUNKS_X 24
+#define WORLD_V9_CHUNKS_Z 24
+#define WORLD_MAX_BUILDINGS 48
+#define WORLD_REGIONAL_TOWN_COUNT 9
 #define WORLD_MAX_PARKS 4
 #define WORLD_V4_PEDESTRIAN_COUNT 12
 #define WORLD_V4_TRAFFIC_COUNT 8
@@ -59,6 +64,7 @@ typedef enum BlockType {
     BLOCK_REGISTER,
     BLOCK_BED,
     BLOCK_BARRIER,
+    BLOCK_WATER,
     BLOCK_TYPE_COUNT
 } BlockType;
 
@@ -137,6 +143,10 @@ typedef enum WorldItemType {
     ITEM_VAPE_MEDIUM,
     ITEM_VAPE_STRONG,
     ITEM_MEDKIT,
+    ITEM_KNUCKLEBUSTERS,
+    ITEM_WHITE_POWDER,
+    ITEM_PIPE_WRENCH,
+    ITEM_POCKET_KNIFE,
     ITEM_COUNT
 } WorldItemType;
 
@@ -171,6 +181,8 @@ typedef struct World {
     uint32_t completedQuestMask;
     uint32_t visitedParkMask;
     uint32_t robbedStoreMask;
+    uint32_t regionalRobbedMask;
+    uint16_t visitedTownMask;
     double distanceTravelled;
     int money;
     int foodCount;
@@ -199,15 +211,24 @@ typedef struct World {
     bool dealerTextPending;
     bool dealerArrived;
     int dealerTextCount;
+    double hallucinationUntilMinutes;
+    int hallucinationTier;
+    float questCooldownRemaining;
     int weatherOverride;
     float crimeWarningTimer;
     float policeResponseTimer;
+    float policeChaseTimer;
     bool policeActive;
     float policeX;
     float policeZ;
     float crimeWitnessX;
     float crimeWitnessZ;
     float crimeWitnessRange;
+    float playerX;
+    float playerY;
+    float playerZ;
+    float playerYaw;
+    bool playerPositionValid;
     int buildingCount;
     WorldBuilding buildings[WORLD_MAX_BUILDINGS];
     int parkCount;
@@ -220,13 +241,20 @@ typedef struct World {
 void WorldGenerate(World *world, int seed);
 void WorldUpdateActors(World *world, float deltaTime);
 bool WorldIsDoorClosed(const World *world, int x, int z);
+bool WorldIsPlayerOnAccessibleRoof(const World *world, int buildingIndex,
+                                   float x, float y, float z);
 int WorldGetGroundHeight(const World *world, int x, int z, float currentY);
+int WorldGetRegionalTownCount(const World *world);
+bool WorldGetRegionalTownPosition(const World *world, int town,
+                                  int *x, int *z);
+bool WorldIsOnRiverBridge(const World *world, float x, float z);
 void WorldAdvanceTime(World *world, float realSeconds);
 WorldWeather WorldGetWeather(const World *world);
 int WorldGetSchoolDay(const World *world);
 int WorldGetSchoolClass(const World *world);
 bool WorldIsSchoolDay(const World *world);
 bool WorldTeacherIsLooking(const World *world);
+int WorldWeaponCount(const World *world);
 bool WorldInventoryAdd(World *world, WorldItemType item, int count);
 bool WorldInventoryRemove(World *world, WorldItemType item, int count);
 int WorldInventoryCount(const World *world, WorldItemType item);

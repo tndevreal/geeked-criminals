@@ -28,11 +28,12 @@ typedef struct WorldRenderer {
     Model signModels[WORLD_MAX_BUILDINGS];
     RenderProp *props;
     size_t propCount;
+    float doorOpenAmount[WORLD_MAX_BUILDINGS][2];
     int quality;
 } WorldRenderer;
 
 bool WorldRendererBuild(WorldRenderer *renderer, const World *world, int quality);
-void WorldRendererDraw(const WorldRenderer *renderer, const World *world,
+void WorldRendererDraw(WorldRenderer *renderer, const World *world,
                        const Camera3D *camera, const Vector3 *playerPosition,
                        float lightLevel);
 void WorldRendererUnload(WorldRenderer *renderer);

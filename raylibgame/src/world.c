@@ -9,6 +9,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+static const int regionalTownSites[WORLD_REGIONAL_TOWN_COUNT][2] = {
+    { 320, 66 }, { 74, 306 }, { 320, 320 }, { 440, 680 },
+    { 600, 110 }, { 640, 680 }, { 100, 550 }, { 650, 400 },
+    { 430, 450 }
+};
+
 static uint32_t Hash2D(int x, int z, uint32_t seed)
 {
     uint32_t hash = seed;
@@ -112,6 +118,27 @@ static const Chunk *GetChunk(const World *world, int worldX, int worldZ)
 static Chunk *GetMutableChunk(World *world, int worldX, int worldZ)
 {
     return (Chunk *)GetChunk(world, worldX, worldZ);
+}
+
+static void SetBlock(World *world, int x, int y, int z, BlockType type);
+
+static void SetSurfaceHeight(World *world, int x, int z, int height)
+{
+    const int oldHeight = WorldGetSurfaceHeight(world, x, z);
+    if (oldHeight < 0 || height < 1 || height >= WORLD_HEIGHT - 1) return;
+    for (int y = oldHeight + 1; y <= height; y++) {
+        SetBlock(world, x, y, z, BLOCK_DIRT);
+    }
+    for (int y = height + 1; y <= oldHeight; y++) {
+        SetBlock(world, x, y, z, BLOCK_AIR);
+    }
+    Chunk *chunk = GetMutableChunk(world, x, z);
+    if (chunk == NULL) return;
+    const int localX = x - chunk->originX;
+    const int localZ = z - chunk->originZ;
+    chunk->surfaceHeights[localZ][localX] = (uint8_t)height;
+    chunk->columnHeights[localZ][localX] = (uint8_t)height;
+    SetBlock(world, x, height, z, BLOCK_GRASS);
 }
 
 static void SetBlock(World *world, int x, int y, int z, BlockType type)
@@ -335,9 +362,237 @@ static void PaintCityStreets(World *world, int cityEnd)
                        (roadZ >= 8 && roadZ <= 10)) {
                 surface = BLOCK_SIDEWALK;
             }
-
             SetSurfaceBlock(world, x, z, surface);
         }
+    }
+}
+
+static void PlaceTownHouse(World *world, int originX, int originZ)
+{
+    const int size = 7;
+    const int baseHeight =
+        WorldGetSurfaceHeight(world, originX + 3, originZ + 3);
+    FlattenHouseSite(world, originX, originZ, size, baseHeight);
+    for (int z = 0; z < size; z++) {
+        for (int x = 0; x < size; x++) {
+            const bool boundary = x == 0 || x == size - 1 ||
+                                  z == 0 || z == size - 1;
+            if (!boundary) continue;
+            for (int y = 1; y <= 3; y++) {
+                if (x == size / 2 && z == size - 1 && y <= 2) continue;
+                const bool window = y == 2 &&
+                    ((z == 0 || z == size - 1) &&
+                     (x == 1 || x == size - 2));
+                SetBlock(world, originX + x, baseHeight + y, originZ + z,
+                         window ? BLOCK_GLASS : BLOCK_WOOD);
+            }
+        }
+    }
+    for (int z = 0; z < size; z++) {
+        for (int x = 0; x < size; x++) {
+            SetBlock(world, originX + x, baseHeight + 4, originZ + z,
+                     BLOCK_PLANK);
+        }
+    }
+    SetBlock(world, originX + 2, baseHeight + 1, originZ + 2, BLOCK_BED);
+    SetBlock(world, originX + 4, baseHeight + 1, originZ + 2, BLOCK_FURNITURE);
+}
+
+static void PaintHighway(World *world, bool horizontal, int coordinate)
+{
+    const int length = horizontal ? WorldGetWidth(world) : WorldGetDepth(world);
+    for (int along = 0; along < length; along++) {
+        for (int across = -5; across <= 5; across++) {
+            const int x = horizontal ? along : coordinate + across;
+            const int z = horizontal ? coordinate + across : along;
+            const int height = WorldGetSurfaceHeight(world, x, z);
+            if (height < 0) continue;
+            BlockType surface = BLOCK_ASPHALT;
+            if (across == -5 || across == 5) surface = BLOCK_SIDEWALK;
+            else if (across == 0 && along % 12 < 6) surface = BLOCK_CROSSWALK;
+            SetBlock(world, x, height, z, surface);
+        }
+    }
+}
+
+static void BuildRegionalMap(World *world)
+{
+    for (int x = 256; x < WorldGetWidth(world); x++) {
+        const float curve = 78.0f + (float)(x - 256) * 1.75f +
+                            sinf((float)x * 0.055f) * 7.0f;
+        const int centerZ = (int)lroundf(curve);
+        for (int offset = -3; offset <= 3; offset++) {
+            const int z = centerZ + offset;
+            const int height = WorldGetSurfaceHeight(world, x, z);
+            if (height >= 0) SetBlock(world, x, height, z, BLOCK_WATER);
+        }
+    }
+
+    PaintHighway(world, false, 276);
+    PaintHighway(world, true, 292);
+
+    for (int x = 300; x <= 334; x++) {
+        const int roadHeight = WorldGetSurfaceHeight(world, x, 292);
+        if (roadHeight < 0) continue;
+        const int distanceFromEnd = x - 300 < 334 - x ?
+                                    x - 300 : 334 - x;
+        const int hillHeight = distanceFromEnd < 8 ? distanceFromEnd : 8;
+        for (int z = 284; z <= 300; z++) {
+            if (z >= 289 && z <= 295) continue;
+            const int sideHeight = roadHeight + hillHeight +
+                                  (z < 289 ? z - 284 : 300 - z) / 2;
+            const int oldHeight = WorldGetSurfaceHeight(world, x, z);
+            if (sideHeight > oldHeight) {
+                SetSurfaceHeight(world, x, z, sideHeight);
+            }
+        }
+        for (int z = 289; z <= 295; z++) {
+            SetBlock(world, x, roadHeight, z, BLOCK_ASPHALT);
+            for (int y = roadHeight + 1; y <= roadHeight + 4; y++) {
+                SetBlock(world, x, y, z, BLOCK_AIR);
+            }
+            if (x > 300 && x < 334) {
+                SetBlock(world, x, roadHeight + 5, z, BLOCK_STONE);
+            }
+        }
+        for (int y = roadHeight + 1; y <= roadHeight + 4; y++) {
+            SetBlock(world, x, y, 288, BLOCK_STONE);
+            SetBlock(world, x, y, 296, BLOCK_STONE);
+        }
+    }
+
+    const int townSites[3][2] = {
+        { 320, 66 }, { 74, 306 }, { 320, 320 }
+    };
+    for (int town = 0; town < 3; town++) {
+        const int centerX = townSites[town][0];
+        const int centerZ = townSites[town][1];
+        for (int road = -4; road <= 4; road++) {
+            const int x = centerX + road;
+            const int z = centerZ + road;
+            int height = WorldGetSurfaceHeight(world, x, centerZ);
+            if (height >= 0) SetBlock(world, x, height, centerZ, BLOCK_ASPHALT);
+            height = WorldGetSurfaceHeight(world, centerX, z);
+            if (height >= 0) SetBlock(world, centerX, height, z, BLOCK_ASPHALT);
+        }
+        PlaceTownHouse(world, centerX - 13, centerZ - 13);
+        PlaceTownHouse(world, centerX + 6, centerZ - 13);
+        PlaceTownHouse(world, centerX - 13, centerZ + 6);
+        PlaceTownHouse(world, centerX + 6, centerZ + 6);
+    }
+}
+
+static void SetRiverWaterColumn(World *world, int x, int z, int waterline)
+{
+    const int oldSurface = WorldGetSurfaceHeight(world, x, z);
+    if (oldSurface < 0) return;
+    const int bed = waterline - 4;
+    if (bed < 1) return;
+
+    if (oldSurface > waterline) {
+        for (int y = waterline + 1; y <= oldSurface; y++) {
+            SetBlock(world, x, y, z, BLOCK_AIR);
+        }
+    } else if (oldSurface < bed) {
+        for (int y = oldSurface + 1; y <= bed; y++) {
+            SetBlock(world, x, y, z, BLOCK_STONE);
+        }
+    }
+
+    SetBlock(world, x, bed, z, BLOCK_STONE);
+    for (int y = bed + 1; y <= waterline; y++) {
+        SetBlock(world, x, y, z, BLOCK_WATER);
+    }
+    Chunk *chunk = GetMutableChunk(world, x, z);
+    if (chunk == NULL) return;
+    const int localX = x - chunk->originX;
+    const int localZ = z - chunk->originZ;
+    chunk->surfaceHeights[localZ][localX] = (uint8_t)bed;
+    chunk->columnHeights[localZ][localX] = (uint8_t)waterline;
+}
+
+static void BuildLargeTunnel(World *world, int firstX, int lastX, int roadZ)
+{
+    for (int x = firstX; x <= lastX; x++) {
+        const int roadHeight = WorldGetSurfaceHeight(world, x, roadZ);
+        if (roadHeight < 0) continue;
+        const int endDistance = x - firstX < lastX - x ?
+                                x - firstX : lastX - x;
+        const int hillHeight = endDistance < 8 ? endDistance : 8;
+        for (int z = roadZ - 8; z <= roadZ + 8; z++) {
+            if (z >= roadZ - 3 && z <= roadZ + 3) continue;
+            const int bankSlope = (z < roadZ - 3 ? roadZ - 3 - z :
+                                                       z - roadZ - 3) / 2;
+            const int targetHeight = roadHeight + hillHeight + bankSlope;
+            if (targetHeight > WorldGetSurfaceHeight(world, x, z)) {
+                SetSurfaceHeight(world, x, z, targetHeight);
+            }
+        }
+        for (int z = roadZ - 3; z <= roadZ + 3; z++) {
+            SetBlock(world, x, roadHeight, z, BLOCK_ASPHALT);
+            for (int y = roadHeight + 1; y <= roadHeight + 4; y++) {
+                SetBlock(world, x, y, z, BLOCK_AIR);
+            }
+            if (x > firstX && x < lastX) {
+                SetBlock(world, x, roadHeight + 5, z, BLOCK_STONE);
+            }
+        }
+        for (int y = roadHeight + 1; y <= roadHeight + 4; y++) {
+            SetBlock(world, x, y, roadZ - 4, BLOCK_STONE);
+            SetBlock(world, x, y, roadZ + 4, BLOCK_STONE);
+        }
+    }
+}
+
+static void BuildLargeRegionalMap(World *world)
+{
+    const int width = WorldGetWidth(world);
+    const int riverHalfWidth = 20;
+    for (int x = 256; x < width; x++) {
+        const float curve = 70.0f + (float)(x - 256) +
+                            sinf((float)x * 0.02f) * 9.0f;
+        const int centerZ = (int)lroundf(curve);
+        const int centerHeight = WorldGetSurfaceHeight(world, x, centerZ);
+        if (centerHeight < 0) continue;
+        const int waterline = centerHeight > 6 ? centerHeight - 1 : 5;
+        for (int offset = -riverHalfWidth - 7;
+             offset <= riverHalfWidth + 7; offset++) {
+            const int z = centerZ + offset;
+            if (z < 1 || z >= WorldGetDepth(world) - 1) continue;
+            const int distance = abs(offset);
+            if (distance <= riverHalfWidth) {
+                SetRiverWaterColumn(world, x, z, waterline);
+            } else {
+                const int bankHeight = waterline + distance - riverHalfWidth;
+                if (bankHeight > WorldGetSurfaceHeight(world, x, z)) {
+                    SetSurfaceHeight(world, x, z, bankHeight);
+                }
+            }
+        }
+    }
+
+    PaintHighway(world, false, 276);
+    PaintHighway(world, true, 292);
+    PaintHighway(world, false, 520);
+    PaintHighway(world, true, 520);
+    BuildLargeTunnel(world, 300, 334, 292);
+    BuildLargeTunnel(world, 544, 578, 520);
+
+    for (int town = 0; town < WORLD_REGIONAL_TOWN_COUNT; town++) {
+        const int centerX = regionalTownSites[town][0];
+        const int centerZ = regionalTownSites[town][1];
+        for (int road = -4; road <= 4; road++) {
+            const int x = centerX + road;
+            const int z = centerZ + road;
+            int height = WorldGetSurfaceHeight(world, x, centerZ);
+            if (height >= 0) SetBlock(world, x, height, centerZ, BLOCK_ASPHALT);
+            height = WorldGetSurfaceHeight(world, centerX, z);
+            if (height >= 0) SetBlock(world, centerX, height, z, BLOCK_ASPHALT);
+        }
+        PlaceTownHouse(world, centerX - 13, centerZ - 13);
+        PlaceTownHouse(world, centerX + 6, centerZ - 13);
+        PlaceTownHouse(world, centerX - 13, centerZ + 6);
+        PlaceTownHouse(world, centerX + 6, centerZ + 6);
     }
 }
 
@@ -447,12 +702,19 @@ static void PlaceCityBuilding(World *world, int originX, int originZ, int size,
                           ((originX / 32 + originZ / 32) % 2 == 0) ? 2 : 0;
     for (int z = roofInset; z < size - roofInset; z++) {
         for (int x = roofInset; x < size - roofInset; x++) {
+            const bool roofStairOpening = layoutVersion >= 8 &&
+                kind == BUILDING_SKYSCRAPER &&
+                z == 2 && x >= 2 && x <= 5;
+            if (roofStairOpening) continue;
             SetBlock(world, originX + x, roofY, originZ + z,
                      layoutVersion >= 5 && kind == BUILDING_HOME ?
                      BLOCK_PLANK : BLOCK_CONCRETE);
         }
     }
-    if (kind == BUILDING_SKYSCRAPER && stories >= 16) {
+    if (layoutVersion >= 8 && kind == BUILDING_SKYSCRAPER) {
+        SetBlock(world, originX + 5, roofY + 1, originZ + 2, BLOCK_DOOR);
+        SetBlock(world, originX + 5, roofY + 2, originZ + 2, BLOCK_DOOR);
+    } else if (kind == BUILDING_SKYSCRAPER && stories >= 16) {
         SetBlock(world, originX + center, roofY + 1, originZ + center, BLOCK_DOOR);
         SetBlock(world, originX + center, roofY + 2, originZ + center, BLOCK_DOOR);
     }
@@ -467,10 +729,17 @@ static void PlaceCityBuilding(World *world, int originX, int originZ, int size,
         }
         SetBlock(world, originX + center, floorY + 1, originZ + center,
                  BLOCK_ELEVATOR);
-        if (kind == BUILDING_SKYSCRAPER) {
+        if (layoutVersion >= 8 && kind == BUILDING_SKYSCRAPER) {
             for (int railY = floorY + 1; railY <= floorY + floorHeight; railY++) {
                 SetBlock(world, originX + center + 1, railY, originZ + center,
                          BLOCK_METAL);
+            }
+        }
+        if (kind == BUILDING_SKYSCRAPER) {
+            const int floorY = baseHeight + (stories - 1) * floorHeight;
+            for (int step = 0; step < floorHeight; step++) {
+                SetBlock(world, originX + 2 + step, floorY + step + 1,
+                         originZ + 2, BLOCK_STAIRS);
             }
         }
     }
@@ -530,6 +799,173 @@ static void PlaceCityBuilding(World *world, int originX, int originZ, int size,
     }
 }
 
+static int RegionalRiverCenter(int x)
+{
+    const float curve = 70.0f + (float)(x - 256) +
+                        sinf((float)x * 0.02f) * 9.0f;
+    return (int)lroundf(curve);
+}
+
+static void PaintRegionalRoad(World *world, bool horizontal, int coordinate,
+                              int start, int end)
+{
+    for (int along = start; along <= end; along++) {
+        for (int across = -2; across <= 2; across++) {
+            const int x = horizontal ? along : coordinate + across;
+            const int z = horizontal ? coordinate + across : along;
+            const int height = WorldGetSurfaceHeight(world, x, z);
+            if (height < 0) continue;
+            SetBlock(world, x, height, z, BLOCK_ASPHALT);
+        }
+        for (int side = -1; side <= 1; side += 2) {
+            const int x = horizontal ? along : coordinate + side * 3;
+            const int z = horizontal ? coordinate + side * 3 : along;
+            const int height = WorldGetSurfaceHeight(world, x, z);
+            if (height >= 0) SetBlock(world, x, height, z, BLOCK_SIDEWALK);
+        }
+    }
+}
+
+static void BuildRiverBridge(World *world, bool horizontal, int coordinate)
+{
+    int centerAlong;
+    if (!horizontal) {
+        if (coordinate < 256 || coordinate >= WorldGetWidth(world)) return;
+        centerAlong = RegionalRiverCenter(coordinate);
+    } else {
+        const int estimate = coordinate - 70 + 256;
+        int bestError = INT_MAX;
+        centerAlong = -1;
+        for (int x = estimate - 24; x <= estimate + 24; x++) {
+            if (x < 256 || x >= WorldGetWidth(world)) continue;
+            const int error = abs(RegionalRiverCenter(x) - coordinate);
+            if (error < bestError) {
+                bestError = error;
+                centerAlong = x;
+            }
+        }
+        if (centerAlong < 0 || bestError > 24) return;
+    }
+
+    for (int alongOffset = -28; alongOffset <= 28; alongOffset++) {
+        const int along = centerAlong + alongOffset;
+        for (int across = -5; across <= 5; across++) {
+            const int x = horizontal ? along : coordinate + across;
+            const int z = horizontal ? coordinate + across : along;
+            if (x < 1 || z < 1 || x >= WorldGetWidth(world) - 1 ||
+                z >= WorldGetDepth(world) - 1) continue;
+            const int surface = WorldGetSurfaceHeight(world, x, z);
+            if (surface < 0) continue;
+            const int deckY = surface >= 6 ? surface + 1 : 6;
+            for (int y = deckY + 1; y <= deckY + 5; y++) {
+                SetBlock(world, x, y, z, BLOCK_AIR);
+            }
+            SetBlock(world, x, deckY, z, BLOCK_ASPHALT);
+        }
+    }
+}
+
+static int NearestRegionalRoad(int coordinate)
+{
+    static const int roads[] = { 256, 384, 512, 640 };
+    int nearest = roads[0];
+    int distance = abs(coordinate - nearest);
+    for (size_t index = 1; index < sizeof(roads) / sizeof(roads[0]); index++) {
+        const int candidateDistance = abs(coordinate - roads[index]);
+        if (candidateDistance < distance) {
+            nearest = roads[index];
+            distance = candidateDistance;
+        }
+    }
+    return nearest;
+}
+
+static void BuildRegionalRoadNetwork(World *world)
+{
+    static const int roadCoordinates[] = { 256, 276, 292, 384, 512, 520, 640 };
+    const size_t roadCount = sizeof(roadCoordinates) /
+                             sizeof(roadCoordinates[0]);
+    for (size_t index = 0; index < roadCount; index++) {
+        const int coordinate = roadCoordinates[index];
+        if (coordinate < WorldGetWidth(world)) {
+            PaintRegionalRoad(world, false, coordinate, 0,
+                              WorldGetDepth(world) - 1);
+            BuildRiverBridge(world, false, coordinate);
+        }
+        if (coordinate < WorldGetDepth(world)) {
+            PaintRegionalRoad(world, true, coordinate, 0,
+                              WorldGetWidth(world) - 1);
+            BuildRiverBridge(world, true, coordinate);
+        }
+    }
+
+    for (int town = 0; town < WORLD_REGIONAL_TOWN_COUNT; town++) {
+        const int centerX = regionalTownSites[town][0];
+        const int centerZ = regionalTownSites[town][1];
+        const int roadX = NearestRegionalRoad(centerX);
+        const int roadZ = NearestRegionalRoad(centerZ);
+        const int firstX = centerX < roadX ? centerX : roadX;
+        const int lastX = centerX > roadX ? centerX : roadX;
+        const int firstZ = centerZ < roadZ ? centerZ : roadZ;
+        const int lastZ = centerZ > roadZ ? centerZ : roadZ;
+        PaintRegionalRoad(world, true, centerZ, firstX, lastX);
+        BuildRiverBridge(world, true, centerZ);
+        PaintRegionalRoad(world, false, centerX, firstZ, lastZ);
+        BuildRiverBridge(world, false, centerX);
+        for (int offset = 0; offset <= 5; offset++) {
+            const int x = centerX + offset;
+            const int z = centerZ + 10;
+            const int height = WorldGetSurfaceHeight(world, x, z);
+            if (height >= 0) SetBlock(world, x, height, z, BLOCK_ASPHALT);
+        }
+    }
+}
+
+static void PlaceRegionalStores(World *world, int layoutVersion)
+{
+    for (int town = 0; town < WORLD_REGIONAL_TOWN_COUNT; town++) {
+        const int originX = regionalTownSites[town][0] + 6;
+        const int originZ = regionalTownSites[town][1] + 6;
+        const int baseHeight = WorldGetSurfaceHeight(world, originX + 4,
+                                                     originZ + 4);
+        const WorldBuildingKind kind = town % 3 == 0 ?
+            BUILDING_FOOD_SHOP : BUILDING_GENERAL_STORE;
+        const BlockType material = kind == BUILDING_FOOD_SHOP ?
+                                  BLOCK_BRICK : BLOCK_SIDEWALK;
+        PlaceCityBuilding(world, originX, originZ, 9, baseHeight, 1, kind,
+                          material, 2, layoutVersion);
+    }
+}
+
+static void CarveRegionalRiver(World *world)
+{
+    const int halfWidth = 20;
+    for (int x = 256; x < WorldGetWidth(world); x++) {
+        const int centerZ = RegionalRiverCenter(x);
+        for (int offset = -halfWidth - 7; offset <= halfWidth + 7; offset++) {
+            const int z = centerZ + offset;
+            if (z < 1 || z >= WorldGetDepth(world) - 1) continue;
+            const int distance = abs(offset);
+            if (distance <= halfWidth) {
+                SetRiverWaterColumn(world, x, z, 5);
+            } else {
+                const int bankHeight = 5 + distance - halfWidth;
+                if (bankHeight > WorldGetSurfaceHeight(world, x, z)) {
+                    SetSurfaceHeight(world, x, z, bankHeight);
+                }
+            }
+        }
+    }
+}
+
+static void BuildExpandedRegion(World *world, int layoutVersion)
+{
+    BuildLargeRegionalMap(world);
+    CarveRegionalRiver(world);
+    BuildRegionalRoadNetwork(world);
+    PlaceRegionalStores(world, layoutVersion);
+}
+
 static void InitializeCityActors(World *world)
 {
     const int cityEnd = world->generatorVersion >= 7 ?
@@ -565,8 +1001,12 @@ static void InitializeCityActors(World *world)
 static void WorldGenerateCity(World *world, int seed, int layoutVersion)
 {
     const bool expanded = layoutVersion >= 7;
-    const int chunksX = expanded ? WORLD_CHUNKS_X : WORLD_V6_CHUNKS_X;
-    const int chunksZ = expanded ? WORLD_CHUNKS_Z : WORLD_V6_CHUNKS_Z;
+    const int chunksX = layoutVersion >= 10 ? WORLD_CHUNKS_X :
+                        layoutVersion == 9 ? WORLD_V9_CHUNKS_X :
+                        expanded ? WORLD_V7_CHUNKS_X : WORLD_V6_CHUNKS_X;
+    const int chunksZ = layoutVersion >= 10 ? WORLD_CHUNKS_Z :
+                        layoutVersion == 9 ? WORLD_V9_CHUNKS_Z :
+                        expanded ? WORLD_V7_CHUNKS_Z : WORLD_V6_CHUNKS_Z;
     const int cells = expanded ? 7 : 6;
     const int cityEnd = expanded ? WORLD_V7_CITY_END : CITY_END;
     GenerateTerrain(world, seed, chunksX, chunksZ, layoutVersion);
@@ -696,9 +1136,9 @@ static void WorldGenerateCity(World *world, int seed, int layoutVersion)
         building->closeHour = (unsigned char)(21 +
             (Hash2D(building->originX, building->originZ,
                     (uint32_t)world->seed) % 3u));
-        building->roofAccessible =
-            building->kind == BUILDING_SKYSCRAPER &&
-            (Hash2D(building->originX, building->originZ,
+        building->roofAccessible = building->kind == BUILDING_SKYSCRAPER &&
+            (layoutVersion >= 8 ||
+             Hash2D(building->originX, building->originZ,
                     (uint32_t)world->seed) % 3u == 0);
     }
 
@@ -754,8 +1194,23 @@ static void WorldGenerateVersion(World *world, int seed, int generatorVersion)
         WorldGenerateCity(world, seed, 4);
         return;
     }
-    if (generatorVersion >= 5 && generatorVersion <= 7) {
+    if (generatorVersion >= 5 && generatorVersion <= 8) {
         WorldGenerateCity(world, seed, generatorVersion);
+        return;
+    }
+    if (generatorVersion == 9) {
+        WorldGenerateCity(world, seed, generatorVersion);
+        BuildRegionalMap(world);
+        return;
+    }
+    if (generatorVersion == 10) {
+        WorldGenerateCity(world, seed, generatorVersion);
+        BuildLargeRegionalMap(world);
+        return;
+    }
+    if (generatorVersion == 11) {
+        WorldGenerateCity(world, seed, generatorVersion);
+        BuildExpandedRegion(world, generatorVersion);
         return;
     }
 
@@ -787,7 +1242,7 @@ static void WorldGenerateVersion(World *world, int seed, int generatorVersion)
 void WorldGenerate(World *world, int seed)
 {
     if (world == NULL) return;
-    WorldGenerateVersion(world, seed, 7);
+    WorldGenerateVersion(world, seed, 11);
 }
 
 void WorldUpdateActors(World *world, float deltaTime)
@@ -834,6 +1289,8 @@ void WorldAdvanceTime(World *world, float realSeconds)
 
     world->elapsedGameMinutes += realSeconds;
     world->timeOfDayMinutes = fmod(world->timeOfDayMinutes + realSeconds, 24.0 * 60.0);
+    world->questCooldownRemaining =
+        fmaxf(0.0f, world->questCooldownRemaining - realSeconds);
 }
 
 WorldWeather WorldGetWeather(const World *world)
@@ -888,6 +1345,14 @@ int WorldInventoryCount(const World *world, WorldItemType item)
     return count;
 }
 
+int WorldWeaponCount(const World *world)
+{
+    return WorldInventoryCount(world, ITEM_BAT) +
+           WorldInventoryCount(world, ITEM_KNUCKLEBUSTERS) +
+           WorldInventoryCount(world, ITEM_PIPE_WRENCH) +
+           WorldInventoryCount(world, ITEM_POCKET_KNIFE);
+}
+
 bool WorldInventoryAdd(World *world, WorldItemType item, int count)
 {
     if (world == NULL || item <= ITEM_NONE || item >= ITEM_COUNT || count <= 0) {
@@ -920,7 +1385,7 @@ bool WorldInventoryAdd(World *world, WorldItemType item, int count)
         remaining -= added;
     }
     world->foodCount = WorldInventoryCount(world, ITEM_FOOD);
-    world->weaponCount = WorldInventoryCount(world, ITEM_BAT);
+    world->weaponCount = WorldWeaponCount(world);
     if (item == ITEM_ROOF_KEY) {
         world->hasMasterKey = true;
         world->hasRoofKey = true;
@@ -944,14 +1409,14 @@ bool WorldInventoryRemove(World *world, WorldItemType item, int count)
         if (entry->count == 0) entry->item = ITEM_NONE;
     }
     world->foodCount = WorldInventoryCount(world, ITEM_FOOD);
-    world->weaponCount = WorldInventoryCount(world, ITEM_BAT);
+    world->weaponCount = WorldWeaponCount(world);
     return remaining == 0;
 }
 
 int WorldSave(const World *world, const char *path)
 {
     if (world == NULL || path == NULL ||
-        (world->generatorVersion < 1 || world->generatorVersion > 7)) {
+        (world->generatorVersion < 1 || world->generatorVersion > 11)) {
         return 0;
     }
 
@@ -964,7 +1429,7 @@ int WorldSave(const World *world, const char *path)
     if (file == NULL) return 0;
 
     int written = fprintf(file,
-        "VOXEL_FRONTIER_WORLD 8 %d %d %.9f %.9f %u %u %u %u "
+        "VOXEL_FRONTIER_WORLD 12 %d %d %.9f %.9f %u %u %u %u "
         "%d %d %d %d %d %d %.3f %d %d %d %d %d %d %d %d "
         "%.3f %.3f %d %.3f %.3f %.3f %.3f %.3f %d %d",
                                 world->generatorVersion, world->seed,
@@ -998,6 +1463,24 @@ int WorldSave(const World *world, const char *path)
                           world->dealerTextCount,
                           world->schoolDaysCompleted,
                           world->schoolArrivalDay) >= 0;
+    }
+    if (written) {
+        written = fprintf(file, " %d %.3f %.3f %.3f %.6f",
+                          world->playerPositionValid,
+                          world->playerX, world->playerY,
+                          world->playerZ, world->playerYaw) >= 0;
+    }
+    if (written) {
+        written = fprintf(file, " %.3f %d %.3f %.3f",
+                          world->hallucinationUntilMinutes,
+                          world->hallucinationTier,
+                          world->questCooldownRemaining,
+                          world->policeChaseTimer) >= 0;
+    }
+    if (written) {
+        written = fprintf(file, " %u %u",
+                          world->regionalRobbedMask,
+                          (unsigned int)world->visitedTownMask) >= 0;
     }
     if (written) written = fputc('\n', file) != EOF;
     const int closed = fclose(file) == 0;
@@ -1043,10 +1526,13 @@ int WorldLoad(World *world, const char *path)
     int homeY = 0;
     float crimeWarningTimer = 0.0f;
     float policeResponseTimer = 0.0f;
+    float policeChaseTimer = 0.0f;
     int policeActive = 0;
     float policeX = 0.0f;
     float policeZ = 0.0f;
     unsigned int robbedStoreMask = 0;
+    unsigned int regionalRobbedMask = 0;
+    unsigned int visitedTownMask = 0;
     float crimeWitnessX = 0.0f;
     float crimeWitnessZ = 0.0f;
     float crimeWitnessRange = 0.0f;
@@ -1063,6 +1549,14 @@ int WorldLoad(World *world, const char *path)
     unsigned int vehicleOwnershipMask = 0;
     int selectedVehicleType = VEHICLE_NONE;
     int weatherOverride = -1;
+    int playerPositionValid = 0;
+    float playerX = 0.0f;
+    float playerY = 0.0f;
+    float playerZ = 0.0f;
+    float playerYaw = 0.0f;
+    double hallucinationUntilMinutes = 0.0;
+    int hallucinationTier = 0;
+    float questCooldownRemaining = 0.0f;
     int inventoryValues[WORLD_INVENTORY_SLOTS][2] = { { 0 } };
     if (read == 2 && saveVersion == 1) {
         read = fscanf(file, "%d", &seed) == 1 ? 3 : 0;
@@ -1093,7 +1587,7 @@ int WorldLoad(World *world, const char *path)
             &policeX, &policeZ, &crimeWitnessX, &crimeWitnessZ,
             &crimeWitnessRange) == 31 ? 3 : 0;
     } else if (read == 2 &&
-               (saveVersion == 6 || saveVersion == 7 || saveVersion == 8)) {
+               (saveVersion >= 6 && saveVersion <= 12)) {
         read = fscanf(file,
             "%d %d %lf %lf %u %u %u %u %d %d %d %d %d %d %lf "
             "%d %d %d %d %d %d %d %d %f %f %d %f %f %f %f %f %d %d",
@@ -1116,7 +1610,7 @@ int WorldLoad(World *world, const char *path)
                 }
             }
         }
-        if (read == 3 && saveVersion == 8) {
+        if (read == 3 && saveVersion >= 8) {
             read = fscanf(file, "%u %d %d %lf %f %f %d %d %d %d %d",
                           &vehicleOwnershipMask, &selectedVehicleType,
                           &weatherOverride, &dealerArrivalMinutes,
@@ -1125,14 +1619,32 @@ int WorldLoad(World *world, const char *path)
                           &dealerTextCount, &schoolDaysCompleted,
                           &schoolArrivalDay) == 11 ? 3 : 0;
         }
+        if (read == 3 && saveVersion >= 9) {
+            read = fscanf(file, "%d %f %f %f %f",
+                          &playerPositionValid, &playerX, &playerY,
+                          &playerZ, &playerYaw) == 5 ? 3 : 0;
+        }
+        if (read == 3 && saveVersion >= 10) {
+            read = fscanf(file, "%lf %d", &hallucinationUntilMinutes,
+                          &hallucinationTier) == 2 ? 3 : 0;
+        }
+        if (read == 3 && saveVersion >= 11) {
+            read = fscanf(file, "%f %f", &questCooldownRemaining,
+                          &policeChaseTimer) == 2 ? 3 : 0;
+        }
+        if (read == 3 && saveVersion >= 12) {
+            read = fscanf(file, "%u %u", &regionalRobbedMask,
+                          &visitedTownMask) == 2 ? 3 : 0;
+        }
     } else {
         read = 0;
     }
     const int closed = fclose(file) == 0;
     if (read != 3 || !closed || strcmp(signature, "VOXEL_FRONTIER_WORLD") != 0 ||
-        (generatorVersion < 1 || generatorVersion > 7) ||
+        (generatorVersion < 1 || generatorVersion > 11) ||
         !isfinite(timeOfDayMinutes) || !isfinite(elapsedGameMinutes) ||
-        !isfinite(distanceTravelled)) {
+        !isfinite(distanceTravelled) || !isfinite(hallucinationUntilMinutes) ||
+        !isfinite(questCooldownRemaining) || !isfinite(policeChaseTimer)) {
         return 0;
     }
 
@@ -1143,6 +1655,7 @@ int WorldLoad(World *world, const char *path)
     }
     world->elapsedGameMinutes = elapsedGameMinutes > 0.0 ?
                                 elapsedGameMinutes : 0.0;
+    world->visitedTownMask = (uint16_t)visitedTownMask;
     const unsigned int validBuildingMask =
         world->buildingCount >= 32 ? UINT_MAX :
         (1u << (unsigned int)world->buildingCount) - 1u;
@@ -1170,9 +1683,29 @@ int WorldLoad(World *world, const char *path)
     world->dealerTextPending = dealerTextPending != 0;
     world->dealerArrived = dealerArrived != 0;
     world->dealerTextCount = dealerTextCount < 0 ? 0 : dealerTextCount;
+    world->hallucinationUntilMinutes =
+        hallucinationUntilMinutes > elapsedGameMinutes ?
+        hallucinationUntilMinutes : 0.0;
+    world->hallucinationTier = world->hallucinationUntilMinutes > 0.0 &&
+        hallucinationTier >= 1 && hallucinationTier <= 2 ?
+        hallucinationTier : 0;
+    world->questCooldownRemaining = questCooldownRemaining > 0.0f ?
+                                    questCooldownRemaining : 0.0f;
     world->schoolDaysCompleted = schoolDaysCompleted < 0 ? 0 :
                                  schoolDaysCompleted;
     world->schoolArrivalDay = schoolArrivalDay;
+    world->playerPositionValid = saveVersion >= 9 &&
+        playerPositionValid != 0 && isfinite(playerX) && isfinite(playerY) &&
+        isfinite(playerZ) && isfinite(playerYaw) && playerX >= 0.0f &&
+        playerX < (float)WorldGetWidth(world) && playerZ >= 0.0f &&
+        playerZ < (float)WorldGetDepth(world) && playerY >= 0.0f &&
+        playerY < (float)WORLD_HEIGHT;
+    if (world->playerPositionValid) {
+        world->playerX = playerX;
+        world->playerY = playerY;
+        world->playerZ = playerZ;
+        world->playerYaw = playerYaw;
+    }
     if (world->vehicleOwned) {
         world->vehicleOwnershipMask |= 1u << VEHICLE_COMPACT_CAR;
         if (world->selectedVehicleType == VEHICLE_NONE) {
@@ -1182,6 +1715,8 @@ int WorldLoad(World *world, const char *path)
     world->hasMasterKey = hasMasterKey != 0;
     world->hasRoofKey = hasRoofKey != 0;
     world->robbedStoreMask = robbedStoreMask & validBuildingMask;
+    world->regionalRobbedMask = regionalRobbedMask &
+        ((1u << (WORLD_MAX_BUILDINGS - 32)) - 1u);
     world->weaponCount = weaponCount < 0 ? 0 : weaponCount;
     world->health = health < 0 ? 0 : health > 100 ? 100 : health;
     world->questStage = questStage < 0 ? 0 : questStage;
@@ -1195,6 +1730,7 @@ int WorldLoad(World *world, const char *path)
     }
     world->crimeWarningTimer = crimeWarningTimer > 0.0f ? crimeWarningTimer : 0.0f;
     world->policeResponseTimer = policeResponseTimer > 0.0f ? policeResponseTimer : 0.0f;
+    world->policeChaseTimer = policeChaseTimer > 0.0f ? policeChaseTimer : 0.0f;
     world->policeActive = policeActive != 0;
     world->policeX = policeX;
     world->policeZ = policeZ;
@@ -1216,7 +1752,7 @@ int WorldLoad(World *world, const char *path)
             world->inventory[slot].count = (unsigned char)count;
         }
         world->foodCount = WorldInventoryCount(world, ITEM_FOOD);
-        world->weaponCount = WorldInventoryCount(world, ITEM_BAT);
+        world->weaponCount = WorldWeaponCount(world);
         if (WorldInventoryCount(world, ITEM_ROOF_KEY) > 0) {
             world->hasMasterKey = true;
             world->hasRoofKey = true;
@@ -1250,7 +1786,7 @@ static int ReadWorldSaveSeed(const char *path, int *seed)
     int generatorVersion = 1;
     if (read == 2 && saveVersion == 1) {
         read = fscanf(file, "%d", seed) == 1 ? 3 : 0;
-    } else if (read == 2 && saveVersion >= 2 && saveVersion <= 8) {
+    } else if (read == 2 && saveVersion >= 2 && saveVersion <= 12) {
         read = fscanf(file, "%d %d", &generatorVersion, seed) == 2 ? 3 : 0;
     } else {
         read = 0;
@@ -1259,7 +1795,7 @@ static int ReadWorldSaveSeed(const char *path, int *seed)
     const int closed = fclose(file) == 0;
     return read == 3 && closed &&
            strcmp(signature, "VOXEL_FRONTIER_WORLD") == 0 &&
-           generatorVersion >= 1 && generatorVersion <= 7;
+           generatorVersion >= 1 && generatorVersion <= 11;
 }
 
 int WorldDeleteSaved(const char *directoryPath, const char *latestPath, int seed,
@@ -1330,6 +1866,12 @@ bool WorldIsDoorClosed(const World *world, int x, int z)
     const int hour = (int)(world->timeOfDayMinutes / 60.0);
     for (int index = 0; index < world->buildingCount; index++) {
         const WorldBuilding *building = &world->buildings[index];
+        if (world->generatorVersion >= 8 &&
+            building->kind == BUILDING_SKYSCRAPER &&
+            x == building->originX + 5 &&
+            z == building->originZ + 2) {
+            return true;
+        }
         const int center = building->size / 2;
         int doorX = building->originX + center;
         int doorZ = building->originZ + center;
@@ -1347,6 +1889,26 @@ bool WorldIsDoorClosed(const World *world, int x, int z)
     return false;
 }
 
+bool WorldIsPlayerOnAccessibleRoof(const World *world, int buildingIndex,
+                                   float x, float y, float z)
+{
+    if (world == NULL || buildingIndex < 0 ||
+        buildingIndex >= world->buildingCount) return false;
+    const WorldBuilding *building = &world->buildings[buildingIndex];
+    if (building->kind != BUILDING_SKYSCRAPER || !building->roofAccessible ||
+        x < (float)building->originX ||
+        x >= (float)(building->originX + building->size) ||
+        z < (float)building->originZ ||
+        z >= (float)(building->originZ + building->size)) return false;
+
+    const int roofY = building->baseHeight + building->stories * 4;
+    if (y < (float)roofY + 0.75f || y >= (float)roofY + 2.0f) return false;
+    const BlockType roofBlock =
+        WorldGetBlock(world, (int)floorf(x), roofY, (int)floorf(z));
+    return roofBlock != BLOCK_AIR && roofBlock != BLOCK_STAIRS &&
+           roofBlock != BLOCK_DOOR && roofBlock != BLOCK_ELEVATOR;
+}
+
 int WorldGetGroundHeight(const World *world, int x, int z, float currentY)
 {
     const int surface = WorldGetSurfaceHeight(world, x, z);
@@ -1356,12 +1918,89 @@ int WorldGetGroundHeight(const World *world, int x, int z, float currentY)
     for (int y = 0; y <= maximumBlockY && y < WORLD_HEIGHT; y++) {
         const BlockType type = WorldGetBlock(world, x, y, z);
         if ((type == BLOCK_STAIRS || type == BLOCK_CONCRETE ||
-             type == BLOCK_BED || type == BLOCK_ELEVATOR) &&
+             type == BLOCK_BED || type == BLOCK_ELEVATOR ||
+             type == BLOCK_FURNITURE || type == BLOCK_REGISTER ||
+             type == BLOCK_BENCH || type == BLOCK_ASPHALT) &&
             y + 1 > ground && y + 1 <= currentY + 1.25f) {
             ground = y + 1;
         }
     }
     return ground;
+}
+
+int WorldGetRegionalTownCount(const World *world)
+{
+    return world != NULL && world->generatorVersion >= 11 ?
+           WORLD_REGIONAL_TOWN_COUNT : 0;
+}
+
+bool WorldGetRegionalTownPosition(const World *world, int town, int *x, int *z)
+{
+    if (world == NULL || world->generatorVersion < 11 ||
+        town < 0 || town >= WORLD_REGIONAL_TOWN_COUNT ||
+        x == NULL || z == NULL) return false;
+    *x = regionalTownSites[town][0];
+    *z = regionalTownSites[town][1];
+    return true;
+}
+
+bool WorldIsOnRiverBridge(const World *world, float x, float z)
+{
+    if (world == NULL || world->generatorVersion < 11) return false;
+
+    static const int roadCoordinates[] = { 256, 276, 292, 384, 512, 520, 640 };
+    for (size_t index = 0;
+         index < sizeof(roadCoordinates) / sizeof(roadCoordinates[0]); index++) {
+        const int road = roadCoordinates[index];
+        if (road >= 256 && fabsf(x - (float)road) <= 5.5f &&
+            fabsf(z - (float)RegionalRiverCenter(road)) <= 28.5f) {
+            return true;
+        }
+        int estimate = (int)lroundf(z) - 70 + 256;
+        int nearestX = -1;
+        int nearestError = INT_MAX;
+        for (int candidate = estimate - 24; candidate <= estimate + 24;
+             candidate++) {
+            if (candidate < 256 || candidate >= WorldGetWidth(world)) continue;
+            const int error = abs(RegionalRiverCenter(candidate) - road);
+            if (error < nearestError) {
+                nearestError = error;
+                nearestX = candidate;
+            }
+        }
+        if (nearestX >= 0 && nearestError <= 24 &&
+            fabsf(z - (float)road) <= 5.5f &&
+            fabsf(x - (float)nearestX) <= 28.5f) {
+            return true;
+        }
+    }
+
+    for (int town = 0; town < WORLD_REGIONAL_TOWN_COUNT; town++) {
+        const int roadX = regionalTownSites[town][0];
+        const int roadZ = regionalTownSites[town][1];
+        if (roadX >= 256 && fabsf(x - (float)roadX) <= 5.5f &&
+            fabsf(z - (float)RegionalRiverCenter(roadX)) <= 28.5f) {
+            return true;
+        }
+        int estimate = roadZ - 70 + 256;
+        int nearestX = -1;
+        int nearestError = INT_MAX;
+        for (int candidate = estimate - 24; candidate <= estimate + 24;
+             candidate++) {
+            if (candidate < 256 || candidate >= WorldGetWidth(world)) continue;
+            const int error = abs(RegionalRiverCenter(candidate) - roadZ);
+            if (error < nearestError) {
+                nearestError = error;
+                nearestX = candidate;
+            }
+        }
+        if (nearestX >= 0 && nearestError <= 24 &&
+            fabsf(z - (float)roadZ) <= 5.5f &&
+            fabsf(x - (float)nearestX) <= 28.5f) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static int CompareSeeds(const void *left, const void *right)
