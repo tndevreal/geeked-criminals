@@ -2,7 +2,7 @@
 set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 TARGET="$DIR/launch.sh"
-NAME="${1:-My App}"
+NAME="${1:-Geeked Criminals}"
 [ -f "$TARGET" ] || { echo "Error: launch.sh not found" >&2; exit 1; }
 chmod +x "$TARGET"
 if command -v xdg-user-dir >/dev/null 2>&1; then
